@@ -34,9 +34,9 @@ public class MainActivity extends Activity implements BoardView.Listener {
 
     private static final int MODE_AI = 0;
     private static final int MODE_PVP = 1;
-    private static final String[] DIFF_LABELS = {"入门", "初级", "中级", "高级", "大师", "地狱"};
-    private static final String[] MODE_LABELS = {"翻棋（暗棋）", "明棋（全公开）"};
-    private static final int[] MODE_VALUES = {Board.MODE_DARK, Board.MODE_OPEN};
+    private static final String[] DIFF_LABELS = {"入门", "初级", "中级", "高级", "大师", "地狱", "宗师"};
+    private static final String[] MODE_LABELS = {"翻棋（全暗置·逐手翻）", "暗棋（各自布阵·交战公开）", "明棋（全公开）"};
+    private static final int[] MODE_VALUES = {Board.MODE_DARK, Board.MODE_HIDDEN, Board.MODE_OPEN};
 
     private FrameLayout root;
     private FrameLayout menuHolder;
@@ -261,6 +261,13 @@ public class MainActivity extends Activity implements BoardView.Listener {
             navBar.addView(btnDiff, barLp());
         }
 
+        // 翻棋模式专用：一键翻子。遥控器上不用慢慢移光标找暗子。
+        if (playMode == Board.MODE_DARK) {
+            Button btnFlip = makeBarButton("翻子");
+            btnFlip.setOnClickListener(v -> quickFlip());
+            navBar.addView(btnFlip, barLp());
+        }
+
         boardView = new BoardView(this);
         boardView.setListener(this);
         boardView.setMoveSpeed(moveSpeed);
@@ -473,6 +480,7 @@ public class MainActivity extends Activity implements BoardView.Listener {
         moveLog.clear();
 
         board.setup(sd, pm);
+        board.viewerColor = hs;     // [暗棋] 玩家按自己的视角看：己方可见、对方暗
         turn = Board.RED;           // 红方先行
         board.turn = turn;
         board.winner = 0;
@@ -593,6 +601,31 @@ public class MainActivity extends Activity implements BoardView.Listener {
 
     // ---------------- 动作执行（人机 / AI 共用，均以当前 turn 为执行方） ----------------
 
+    /** 快捷翻子：优先翻开靠近对方半场的暗子（翻出来就是对方的兵力信息） */
+    private void quickFlip() {
+        if (gameOver || thinking) {
+            Toast.makeText(this, "现在不能翻子", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (mode == MODE_AI && turn != humanSide) {
+            Toast.makeText(this, "等电脑走完这一步", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        ArrayList<Integer> darks = board.darkNodes();
+        if (darks.isEmpty()) {
+            Toast.makeText(this, "没有暗子可翻了", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        int oppRow = (turn == Board.RED) ? 0 : 11;
+        int best = darks.get(0);
+        int bestDist = Integer.MAX_VALUE;
+        for (int n : darks) {
+            int d = Math.abs(board.rowOf(n) - oppRow);
+            if (d < bestDist) { bestDist = d; best = n; }
+        }
+        doFlip(best);
+    }
+
     private void doFlip(int node) {
         pushHistory();
         int k = board.flip(node);
@@ -711,6 +744,7 @@ public class MainActivity extends Activity implements BoardView.Listener {
         final int token = ++searchToken;
         final int side = turn;
         final Board snapshot = board.clone();
+        snapshot.viewerColor = side;   // [暗棋] AI 按自己的视角看，绝不偷看对方暗子
         Thread t = new Thread(() -> {
             try {
                 if (aiEngine == null) aiEngine = new Engine();
@@ -845,6 +879,7 @@ public class MainActivity extends Activity implements BoardView.Listener {
         final int token = ++searchToken;
         final int side = sideNow();
         final Board snapshot = board.clone();
+        snapshot.viewerColor = side;   // [暗棋] 提示同样按己方视角
         Thread t = new Thread(() -> {
             Engine e = new Engine();
             int mv = e.search(4, side, snapshot);
@@ -1097,8 +1132,9 @@ public class MainActivity extends Activity implements BoardView.Listener {
                 prefs.playMode = pm;
                 prefs.save();
                 newGame(mode, playMode, humanSide, aiLevel, newSeed(), true);
-                Toast.makeText(this, pm == Board.MODE_DARK
-                        ? "已切换为翻棋（暗棋）" : "已切换为明棋（全公开）", Toast.LENGTH_SHORT).show();
+                String pmName = pm == Board.MODE_DARK ? "翻棋（逐手翻）"
+                        : (pm == Board.MODE_HIDDEN ? "暗棋（交战公开）" : "明棋（全公开）");
+                Toast.makeText(this, "已切换为" + pmName, Toast.LENGTH_SHORT).show();
                 if (optionsDlg != null) optionsDlg.dismiss();
             }
         }));
@@ -1375,7 +1411,9 @@ public class MainActivity extends Activity implements BoardView.Listener {
     // ---------------- 状态 ----------------
 
     private void updateStatus() {
-        titleView.setText("军棋 · " + (playMode == Board.MODE_DARK ? "翻棋" : "明棋"));
+        String modeName = playMode == Board.MODE_DARK ? "翻棋"
+                : (playMode == Board.MODE_HIDDEN ? "暗棋" : "明棋");
+        titleView.setText("军棋 · " + modeName);
         String st;
         if (gameOver) st = "对局结束";
         else if (thinking) st = "电脑思考中…";

@@ -69,6 +69,7 @@ public final class Board {
 
     public static final int MODE_DARK = 0;  // 翻棋（暗棋）
     public static final int MODE_OPEN = 1;  // 明棋（全公开）
+    public static final int MODE_HIDDEN = 2; // 暗棋（各自布阵，交战才公开）
 
     // 战斗结果码
     public static final int RES_ILLEGAL = -99;
@@ -322,11 +323,26 @@ public final class Board {
 
     // ---------------- 可见性（AI 只用这些接口，绝不偷看暗子） ----------------
 
-    /** 暗子返回 0（未知），明子返回真实兵种 */
-    public int visibleKind(int i) { return faceUp[i] ? kind[i] : 0; }
-    /** 暗子返回 0（未知），明子返回真实阵营 */
-    public int visibleOwner(int i) { return faceUp[i] ? owner[i] : 0; }
-    public boolean isDark(int i) { return kind[i] != 0 && !faceUp[i]; }
+    /**
+     * 当前视角（谁在看这盘棋）。
+     * 暗棋模式下：己方的子对自己可见、对方的子看不见；翻棋/明棋不受影响。
+     * BoardView 设成玩家方，Engine 在 clone 上设成 AI 方，互不干扰。
+     */
+    public int viewerColor = RED;
+
+    /** 该格对 viewerColor 是否可见 */
+    public boolean visibleTo(int i) {
+        if (kind[i] == 0) return false;
+        if (mode == MODE_OPEN) return true;
+        if (mode == MODE_HIDDEN) return owner[i] == viewerColor || faceUp[i];
+        return faceUp[i];   // 翻棋：翻开才可见
+    }
+
+    /** 不可见返回 0（未知），可见返回真实兵种 */
+    public int visibleKind(int i) { return visibleTo(i) ? kind[i] : 0; }
+    /** 不可见返回 0（未知），可见返回真实阵营 */
+    public int visibleOwner(int i) { return visibleTo(i) ? owner[i] : 0; }
+    public boolean isDark(int i) { return kind[i] != 0 && !visibleTo(i); }
     public boolean isEmpty(int i) { return kind[i] == 0; }
 
     // ---------------- 落点合法性 ----------------
@@ -334,14 +350,18 @@ public final class Board {
     /** from 处的己方明子能否落到 to（含攻击） */
     private boolean canLand(int from, int to) {
         if (kind[to] == 0) return true;              // 空点
-        if (!faceUp[to]) return false;               // 暗子：只能翻，不能碰
+        // 翻棋：暗子只能翻不能碰；暗棋：允许直接攻击暗子（碰撞后双方公开）
+        if (mode == MODE_DARK && !faceUp[to]) return false;
+        if (kind[to] != 0 && kind[to] == kind[from] && owner[to] == owner[from]) return false;
         if (owner[to] == owner[from]) return false;  // 己方子
         if (isCamp(to)) return false;                // 行营保护
-        return true;                                 // 敌方明子（非行营）：可攻击
+        return true;                                 // 敌方子（非行营）：可攻击
     }
 
     private boolean movable(int i) {
-        if (kind[i] == 0 || !faceUp[i]) return false;
+        if (kind[i] == 0) return false;
+        // 翻棋：未翻开的暗子不能动；暗棋/明棋：己方子可动（哪怕对方还看不见）
+        if (mode == MODE_DARK && !faceUp[i]) return false;
         int k = kind[i];
         if (k == MINE || k == FLAG) return false;  // 地雷、军旗不可移动
         if (isHQ(i)) return false;                  // 官方：进入大本营的棋子不能再移动
@@ -420,13 +440,25 @@ public final class Board {
      * 判定逻辑与 attack() 保持一致，但只读，不产生任何副作用。
      * 暗子、己方子、行营等非法落点统一返回 OUT_MOVE（它们不会出现在 moveTargets 里）。
      */
+    /** 该方是否还有未挖掉的地雷（翻棋扛旗的前置条件，WANGO Flip 规则） */
+    public boolean hasLiveMine(int color) {
+        for (int i = 0; i < N; i++) {
+            if (owner[i] == color && kind[i] == MINE) return true;
+        }
+        return false;
+    }
+
     public int predictOutcome(int from, int to) {
         if (kind[from] == 0 || !faceUp[from]) return OUT_MOVE;
         if (kind[from] == MINE || kind[from] == FLAG || isHQ(from)) return OUT_MOVE;
         if (kind[to] == 0 || !faceUp[to]) return OUT_MOVE;
         if (owner[to] == owner[from] || isCamp(to)) return OUT_MOVE;
         int ak = kind[from], dk = kind[to];
-        if (dk == FLAG) return OUT_FLAG;
+        if (dk == FLAG) {
+            // 翻棋模式必须先清完对方全部地雷，否则扛不了旗
+            if (mode == MODE_DARK && hasLiveMine(owner[to])) return OUT_MOVE;
+            return OUT_FLAG;
+        }
         if (ak == BOMB || dk == BOMB) return OUT_BOTH;
         if (dk == MINE) return (ak == ENG) ? OUT_WIN : OUT_LOSE;
         int ar = KIND_RANK[ak], dr = KIND_RANK[dk];
@@ -473,6 +505,8 @@ public final class Board {
 
         // 扛军旗
         if (dk == FLAG) {
+            // 翻棋模式必须先清完对方全部地雷，否则不能扛旗（WANGO Flip 规则）
+            if (mode == MODE_DARK && hasLiveMine(owner[to])) return RES_ILLEGAL;
             clear(to);
             setPiece(to, ak, ao, true);
             clear(from);

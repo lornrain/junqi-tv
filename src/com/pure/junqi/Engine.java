@@ -184,7 +184,7 @@ public final class Engine {
         if (level <= 0) return randomAction(acts, board);
 
         // 候选上限（难度越高看得越宽）
-        int cap = level >= 5 ? 32 : (level >= 4 ? 26 : (level >= 3 ? 18 : (level >= 2 ? 12 : 8)));
+        int cap = level >= 6 ? 40 : (level >= 5 ? 32 : (level >= 4 ? 26 : (level >= 3 ? 18 : (level >= 2 ? 12 : 8))));
         ArrayList<int[]> scored = scoreActions(acts, board, color, level);
 
         // 顶层决策：对"原路返回 / 重复动作"扣分，打破来回横跳。

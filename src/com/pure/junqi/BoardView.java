@@ -595,7 +595,8 @@ public class BoardView extends View {
                 if (animType == 2 && i == animTo &&
                         (animResult == Board.RES_WIN || animResult == Board.RES_FLAG)) continue;
             }
-            boolean up = board.faceUp[i];
+            // [暗棋] 按当前视角决定是否显示正面：己方棋子即使未公开也看得见
+            boolean up = board.faceUp[i] || board.visibleTo(i);
             drawPieceAt(g, i, board.kind[i], board.owner[i], up, 1f, 1f);
         }
     }
